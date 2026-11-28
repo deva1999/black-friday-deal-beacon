@@ -1,21 +1,30 @@
 // Search, filter and sort. Pure functions over the deal list: given the
 // board state, return the deals to show, in the order to show them.
 //
-// State: { q, category, store, minOff, sort } — every field comes from the
-// hash route, so a filtered view is a link you can share and screenshot.
+// State is one flat object — { q, category, store, minOff, verdict, sort }
+// — and it round-trips through the hash route, so a filtered view is a
+// link you can share and screenshot. Nothing here touches the page.
 //
-// Sorts: "score" (best deals first, by the numeric deal score), "discount"
-// (biggest % off first), "saving" (most dollars saved), "price" (cheapest
-// first), "new-low" (new lows first, then biggest % off).
+// Sorts: "score" (best deals first, by the numeric deal score), "saving"
+// (most dollars saved), "discount" (biggest % off first), "price"
+// (cheapest first), "new-low" (new lows first, then biggest % off).
+// The verdict filter narrows the board to one verdict tier, or "All".
 
 import { dealScore } from "./verdicts.js";
 
 export const SORTS = [
-  { id: "score", label: "Best deals first" },
-  { id: "discount", label: "Biggest discount" },
-  { id: "saving", label: "Most dollars saved" },
+  { id: "score", label: "Best score" },
+  { id: "saving", label: "Biggest saving ($)" },
+  { id: "discount", label: "Biggest discount (%)" },
   { id: "price", label: "Lowest price" },
   { id: "new-low", label: "New lows first" },
+];
+
+export const VERDICT_FILTERS = [
+  { id: "All", label: "Any verdict" },
+  { id: "new-low", label: "New lows only" },
+  { id: "strong", label: "Strong prices" },
+  { id: "routine", label: "Routine sales" },
 ];
 
 export const MIN_OFFS = [
@@ -26,8 +35,17 @@ export const MIN_OFFS = [
 ];
 
 export function emptyState() {
-  return { q: "", category: "All", store: "All", minOff: 0, sort: "score" };
+  return { q: "", category: "All", store: "All", minOff: 0, verdict: "All", sort: "score" };
 }
+
+const HASH_KEYS = {
+  q: (state, value) => { state.q = value; },
+  cat: (state, value) => { state.category = value; },
+  store: (state, value) => { state.store = value; },
+  minoff: (state, value) => { state.minOff = Number(value) || 0; },
+  verdict: (state, value) => { state.verdict = value; },
+  sort: (state, value) => { state.sort = value; },
+};
 
 // Read the board state out of a hash like "#/?cat=Audio&q=airpods&sort=price".
 export function stateFromHash(hash) {
@@ -37,14 +55,11 @@ export function stateFromHash(hash) {
   for (const pair of query.split("&")) {
     const [key, raw] = pair.split("=");
     if (raw === undefined) continue;
-    const value = decodeURIComponent(raw.replace(/\+/g, " "));
-    if (key === "q") state.q = value;
-    if (key === "cat") state.category = value;
-    if (key === "store") state.store = value;
-    if (key === "minoff") state.minOff = Number(value) || 0;
-    if (key === "sort") state.sort = value;
+    const apply = HASH_KEYS[key];
+    if (apply) apply(state, decodeURIComponent(raw.replace(/\+/g, " ")));
   }
   if (!SORTS.some((entry) => entry.id === state.sort)) state.sort = "score";
+  if (!VERDICT_FILTERS.some((entry) => entry.id === state.verdict)) state.verdict = "All";
   return state;
 }
 
@@ -54,6 +69,7 @@ export function stateToHash(state) {
   if (state.category !== "All") parts.push(`cat=${encodeURIComponent(state.category)}`);
   if (state.store !== "All") parts.push(`store=${encodeURIComponent(state.store)}`);
   if (state.minOff) parts.push(`minoff=${state.minOff}`);
+  if (state.verdict !== "All") parts.push(`verdict=${encodeURIComponent(state.verdict)}`);
   if (state.sort !== "score") parts.push(`sort=${state.sort}`);
   return `#/${parts.length ? "?" + parts.join("&") : ""}`;
 }
@@ -62,36 +78,47 @@ export function discountOf(deal) {
   return 1 - deal.price / deal.was;
 }
 
+function verdictRank(deal) {
+  return deal.verdict === "new-low" ? 0 : deal.verdict === "strong" ? 1 : 2;
+}
+
 export function matches(deal, state) {
   if (state.category !== "All" && deal.category !== state.category) return false;
   if (state.store !== "All" && deal.store !== state.store) return false;
+  if (state.verdict !== "All" && deal.verdict !== state.verdict) return false;
   if (discountOf(deal) * 100 < state.minOff) return false;
   const q = state.q.trim().toLowerCase();
-  if (q) {
-    const haystack = `${deal.title} ${deal.store} ${deal.category}`.toLowerCase();
-    if (!haystack.includes(q)) return false;
-  }
-  return true;
+  if (!q) return true;
+  const haystack = `${deal.title} ${deal.store} ${deal.category} ${deal.tag ?? ""}`.toLowerCase();
+  return haystack.includes(q);
 }
+
+// One comparator per sort mode; every mode falls back to biggest discount
+// so two deals never tie and the order never shuffles between renders.
+const COMPARATORS = {
+  score: (dealList) => (a, b) =>
+    dealScore(b, dealList) - dealScore(a, dealList) || discountOf(b) - discountOf(a),
+  saving: () => (a, b) =>
+    (b.was - b.price) - (a.was - a.price) || discountOf(b) - discountOf(a),
+  discount: () => (a, b) => discountOf(b) - discountOf(a),
+  price: () => (a, b) => a.price - b.price || discountOf(b) - discountOf(a),
+  "new-low": () => (a, b) =>
+    verdictRank(a) - verdictRank(b) || discountOf(b) - discountOf(a),
+};
 
 export function applyFilters(dealList, state) {
   const shown = dealList.filter((deal) => matches(deal, state));
-  const byDiscount = (a, b) => discountOf(b) - discountOf(a);
-  const byScore = (a, b) =>
-    dealScore(b, dealList) - dealScore(a, dealList) || byDiscount(a, b);
-  if (state.sort === "saving") {
-    shown.sort((a, b) => (b.was - b.price) - (a.was - a.price) || byDiscount(a, b));
-  } else if (state.sort === "price") {
-    shown.sort((a, b) => a.price - b.price || byDiscount(a, b));
-  } else if (state.sort === "new-low") {
-    const rank = (deal) => (deal.verdict === "new-low" ? 0 : deal.verdict === "strong" ? 1 : 2);
-    shown.sort((a, b) => rank(a) - rank(b) || byDiscount(a, b));
-  } else if (state.sort === "discount") {
-    shown.sort(byDiscount);
-  } else {
-    shown.sort(byScore);
-  }
+  const make = COMPARATORS[state.sort] ?? COMPARATORS.score;
+  shown.sort(make(dealList));
   return shown;
+}
+
+// The best few deals on the board, by score, for the strip above it.
+export function topDeals(dealList, count) {
+  return dealList
+    .slice()
+    .sort((a, b) => dealScore(b, dealList) - dealScore(a, dealList) || discountOf(b) - discountOf(a))
+    .slice(0, count);
 }
 
 // The same product at another store on this board, for the detail page.

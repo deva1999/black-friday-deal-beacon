@@ -65,6 +65,7 @@ const REQUIRED_DEAL_FIELDS = [
   ["evidence", "evidence"],
   ["category", "category"],
   ["source", "source"],
+  ["tag", "shopper tag"],
 ];
 
 const VERDICTS = new Set(["new-low", "strong", "routine"]);
