@@ -4,10 +4,14 @@
 // State: { q, category, store, minOff, sort } — every field comes from the
 // hash route, so a filtered view is a link you can share and screenshot.
 //
-// Sorts: "discount" (biggest % off first), "saving" (most dollars saved),
-// "price" (cheapest first), "new-low" (new lows first, then biggest % off).
+// Sorts: "score" (best deals first, by the numeric deal score), "discount"
+// (biggest % off first), "saving" (most dollars saved), "price" (cheapest
+// first), "new-low" (new lows first, then biggest % off).
+
+import { dealScore } from "./verdicts.js";
 
 export const SORTS = [
+  { id: "score", label: "Best deals first" },
   { id: "discount", label: "Biggest discount" },
   { id: "saving", label: "Most dollars saved" },
   { id: "price", label: "Lowest price" },
@@ -22,7 +26,7 @@ export const MIN_OFFS = [
 ];
 
 export function emptyState() {
-  return { q: "", category: "All", store: "All", minOff: 0, sort: "discount" };
+  return { q: "", category: "All", store: "All", minOff: 0, sort: "score" };
 }
 
 // Read the board state out of a hash like "#/?cat=Audio&q=airpods&sort=price".
@@ -40,6 +44,7 @@ export function stateFromHash(hash) {
     if (key === "minoff") state.minOff = Number(value) || 0;
     if (key === "sort") state.sort = value;
   }
+  if (!SORTS.some((entry) => entry.id === state.sort)) state.sort = "score";
   return state;
 }
 
@@ -49,7 +54,7 @@ export function stateToHash(state) {
   if (state.category !== "All") parts.push(`cat=${encodeURIComponent(state.category)}`);
   if (state.store !== "All") parts.push(`store=${encodeURIComponent(state.store)}`);
   if (state.minOff) parts.push(`minoff=${state.minOff}`);
-  if (state.sort !== "discount") parts.push(`sort=${state.sort}`);
+  if (state.sort !== "score") parts.push(`sort=${state.sort}`);
   return `#/${parts.length ? "?" + parts.join("&") : ""}`;
 }
 
@@ -72,6 +77,8 @@ export function matches(deal, state) {
 export function applyFilters(dealList, state) {
   const shown = dealList.filter((deal) => matches(deal, state));
   const byDiscount = (a, b) => discountOf(b) - discountOf(a);
+  const byScore = (a, b) =>
+    dealScore(b, dealList) - dealScore(a, dealList) || byDiscount(a, b);
   if (state.sort === "saving") {
     shown.sort((a, b) => (b.was - b.price) - (a.was - a.price) || byDiscount(a, b));
   } else if (state.sort === "price") {
@@ -79,8 +86,10 @@ export function applyFilters(dealList, state) {
   } else if (state.sort === "new-low") {
     const rank = (deal) => (deal.verdict === "new-low" ? 0 : deal.verdict === "strong" ? 1 : 2);
     shown.sort((a, b) => rank(a) - rank(b) || byDiscount(a, b));
-  } else {
+  } else if (state.sort === "discount") {
     shown.sort(byDiscount);
+  } else {
+    shown.sort(byScore);
   }
   return shown;
 }

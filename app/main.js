@@ -58,13 +58,13 @@ function readStateFromBar(state) {
 
 function renderBoard(state) {
   const shown = applyFilters(deals, state);
-  app.innerHTML = filterBar(state) + dealList(shown, deals.length);
+  app.innerHTML = filterBar(state) + dealList(shown, deals.length, deals);
   document.getElementById("search").addEventListener("input", () => {
     const next = readStateFromBar(state);
     history.replaceState(null, "", stateToHash(next));
     const list = applyFilters(deals, next);
     for (const old of app.querySelectorAll(".count, .grid, .empty")) old.remove();
-    app.insertAdjacentHTML("beforeend", dealList(list, deals.length));
+    app.insertAdjacentHTML("beforeend", dealList(list, deals.length, deals));
   });
   for (const id of ["category", "store", "minoff", "sort"]) {
     document.getElementById(id).addEventListener("change", () => {
